@@ -13,88 +13,52 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <limits>
 #include <type_traits>
 
 #include "util.h"
 
-// Cap floating-point MAC validation tolerances strictly below 1.0 so the check
-// never becomes vacuous at large N. Without a cap,
-// `N * std::numeric_limits<float>::epsilon()` exceeds 1.0 at N >= 2^23
-// (accepting vec_res == 0 for any scalar_res) and exceeds 2.0 at N >= 2^24
-// (e.g., tol ~= 2.38 at N = 20,000,000), where the triangle inequality
-// |v - s| <= 2 * max(|v|, |s|) makes `diff <= tol * max_res` unconditionally
-// true for any two finite floats—even opposite signs.
-//
-// Setting kMaxFpRelTol = 0.45 (< 0.5) rejects zeroed results (ratio 1.0),
-// sign flips (ratio 2.0), and dropped SIMD lanes (1/4 lanes -> 0.75,
-// 2/4 lanes -> 0.50), while accommodating genuine float rounding drift at
-// large N (up to ~0.32 on periodic 2D int8xint8 LCG inputs whose 4 SIMD lanes
-// accumulate large opposite-sign sums that cancel on horizontal reduction).
-// For double, N * epsilon stays tiny (~4.4e-9 at N = 20M) so the cap is unused.
-constexpr double kMaxFpRelTol = 0.45;
+// Scalar reference loops are compiled in separate non-inlined helpers. On
+// Wasm, they are also built without SIMD128/relaxed-SIMD:
+// `#pragma clang loop vectorize(disable)` only disables the loop vectorizer and
+// leaves LLVM's SLP vectorizer free to pack the per-channel accumulators of
+// the 2D/3D/4D loops into v128 operations, which would validate SIMD code
+// against SIMD code.
+#ifdef __wasm__
+#define SCALAR_REF_ATTR \
+  [[gnu::noinline, gnu::target("no-relaxed-simd,no-simd128")]]
+#else
+#define SCALAR_REF_ATTR [[gnu::noinline]]
+#endif
 
-// Tighter cap for the cancellation fallback path relative to
-// walk_scale = sum(|p_i|) / sqrt(N). Kept well below 0.5 so a broken zeroed
-// result (where |scalar_res| is typically ~0.5 * walk_scale for a zero-mean
-// random walk) cannot slip through the fallback.
-constexpr double kMaxFpWalkTol = 0.1;
-
-template <typename AccTy>
-double fp_mac_tol(unsigned N, double max_tol) {
-  return std::min(
-      static_cast<double>(N) * std::numeric_limits<AccTy>::epsilon(), max_tol);
-}
-
-template <typename AccTy, typename ProductFn>
-[[gnu::noinline]] bool fp_mac_fallback_equal(AccTy vec_res, AccTy scalar_res,
-                                             unsigned N, ProductFn product_at) {
-  const double v = static_cast<double>(vec_res);
-  const double s = static_cast<double>(scalar_res);
-  const double diff = std::abs(v - s);
-  double abs_sum = 0.0;
-  for (unsigned i = 0; i < N; ++i) {
-    abs_sum += std::abs(static_cast<double>(product_at(i)));
-  }
-  const double walk_scale =
-      N > 0 ? abs_sum / std::sqrt(static_cast<double>(N)) : 0.0;
-  return diff <= fp_mac_tol<AccTy>(N, kMaxFpWalkTol) * walk_scale;
-}
-
-// SIMD reductions reassociate floating-point additions across lanes (and may
-// contract multiply-adds), changing rounding relative to the scalar loop.
-template <typename AccTy, typename ProductFn>
-bool mac_equal(AccTy vec_res, AccTy scalar_res, unsigned N,
-               ProductFn product_at) {
-  if constexpr (!std::is_floating_point_v<AccTy>) {
+// Integers must match exactly. For floating point, SIMD reductions reassociate
+// additions across lanes (and may contract multiply-adds), changing rounding
+// relative to the scalar loop, so allow a 1% relative difference. With
+// well-mixed fast_rand() inputs and a fixed seed, the observed maximum relative
+// difference across all 1D..4D float/double channels at N = 20M is ~0.11%,
+// while real bugs (zeroed results, sign flips, dropped SIMD lanes leaving
+// <= 3/4 of the sum) produce relative differences >= 0.25.
+template <typename T>
+bool mac_equal(T vec_res, T scalar_res) {
+  if constexpr (!std::is_floating_point_v<T>) {
     return vec_res == scalar_res;
   } else {
+    if (!std::isfinite(vec_res) || !std::isfinite(scalar_res)) return false;
+    constexpr double kRelTol = 1e-2;
     const double v = static_cast<double>(vec_res);
     const double s = static_cast<double>(scalar_res);
-    if (!std::isfinite(v) || !std::isfinite(s)) {
-      return false;
-    }
-    const double tol = fp_mac_tol<AccTy>(N, kMaxFpRelTol);
-    const double diff = std::abs(v - s);
-    const double max_res = std::max(std::abs(v), std::abs(s));
-    if (diff <= tol * max_res) {
-      return true;
-    }
-    return fp_mac_fallback_equal(vec_res, scalar_res, N, product_at);
+    return std::abs(v - s) <= kRelTol * std::max(std::abs(v), std::abs(s));
   }
 }
 
-template <typename AccTy, typename InTyA, typename InTyB,
-          template <typename> class VecTy>
-bool mac_field_equal(AccTy vec_res, AccTy scalar_res, const VecTy<InTyA>* a,
-                     const VecTy<InTyB>* b, unsigned N,
-                     InTyA VecTy<InTyA>::* field_a,
-                     InTyB VecTy<InTyB>::* field_b) {
-  return mac_equal(vec_res, scalar_res, N, [&](unsigned i) {
-    return static_cast<AccTy>(a[i].*field_a) *
-           static_cast<AccTy>(b[i].*field_b);
-  });
+template <typename AccTy, typename InTyA, typename InTyB>
+SCALAR_REF_ATTR AccTy scalar_mac_1d(const InTyA* a, const InTyB* b,
+                                    unsigned N) {
+  AccTy res = 0;
+  #pragma clang loop vectorize(disable)
+  for (unsigned i = 0; i < N; ++i) {
+    res += static_cast<AccTy>(a[i]) * static_cast<AccTy>(b[i]);
+  }
+  return res;
 }
 
 template <typename AccTy, typename InTyA, typename InTyB>
@@ -108,17 +72,10 @@ Result mac_1d(InTyA* a, InTyB* b, unsigned N) {
   double vector_time = vector_timer.end();
 
   Timer scalar_timer;
-  AccTy scalar_res = 0;
-  #pragma clang loop vectorize(disable)
-  for (unsigned i = 0; i < N; ++i) {
-    scalar_res += static_cast<AccTy>(a[i]) * static_cast<AccTy>(b[i]);
-  }
+  AccTy scalar_res = scalar_mac_1d<AccTy>(a, b, N);
   double scalar_time = scalar_timer.end();
 
-  return Result{vector_time, scalar_time,
-                mac_equal(vec_res, scalar_res, N, [&](unsigned i) {
-                  return static_cast<AccTy>(a[i]) * static_cast<AccTy>(b[i]);
-                })};
+  return Result{vector_time, scalar_time, mac_equal(vec_res, scalar_res)};
 }
 
 template <typename AccTy, typename InTyA, typename InTyB>
@@ -145,6 +102,19 @@ struct Vector2D {
 };
 
 template <typename AccTy, typename InTyA, typename InTyB>
+SCALAR_REF_ATTR Vector2D<AccTy> scalar_mac_2d(const Vector2D<InTyA>* a,
+                                              const Vector2D<InTyB>* b,
+                                              unsigned N) {
+  Vector2D<AccTy> res;
+  #pragma clang loop vectorize(disable)
+  for (unsigned i = 0; i < N; ++i) {
+    res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
+    res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
+  }
+  return res;
+}
+
+template <typename AccTy, typename InTyA, typename InTyB>
 Result mac_2d(Vector2D<InTyA>* a, Vector2D<InTyB>* b, unsigned N) {
 
   Timer vector_timer;
@@ -156,19 +126,12 @@ Result mac_2d(Vector2D<InTyA>* a, Vector2D<InTyB>* b, unsigned N) {
   double vector_time = vector_timer.end();
 
   Timer scalar_timer;
-  Vector2D<AccTy> scalar_res;
-  #pragma clang loop vectorize(disable)
-  for (unsigned i = 0; i < N; ++i) {
-    scalar_res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
-    scalar_res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
-  }
+  Vector2D<AccTy> scalar_res = scalar_mac_2d<AccTy>(a, b, N);
   double scalar_time = scalar_timer.end();
 
   return Result{vector_time, scalar_time,
-                (mac_field_equal(vec_res.x, scalar_res.x, a, b, N,
-                                 &Vector2D<InTyA>::x, &Vector2D<InTyB>::x) &&
-                 mac_field_equal(vec_res.y, scalar_res.y, a, b, N,
-                                 &Vector2D<InTyA>::y, &Vector2D<InTyB>::y))};
+                (mac_equal(vec_res.x, scalar_res.x) &&
+                 mac_equal(vec_res.y, scalar_res.y))};
 }
 
 template <typename AccTy, typename InTyA, typename InTyB>
@@ -199,6 +162,20 @@ struct Vector3D {
 };
 
 template <typename AccTy, typename InTyA, typename InTyB>
+SCALAR_REF_ATTR Vector3D<AccTy> scalar_mac_3d(const Vector3D<InTyA>* a,
+                                              const Vector3D<InTyB>* b,
+                                              unsigned N) {
+  Vector3D<AccTy> res;
+  #pragma clang loop vectorize(disable)
+  for (unsigned i = 0; i < N; ++i) {
+    res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
+    res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
+    res.z += static_cast<AccTy>(a[i].z) * static_cast<AccTy>(b[i].z);
+  }
+  return res;
+}
+
+template <typename AccTy, typename InTyA, typename InTyB>
 Result mac_3d(Vector3D<InTyA>* a, Vector3D<InTyB>* b, unsigned N) {
 
   Timer vector_timer;
@@ -211,22 +188,13 @@ Result mac_3d(Vector3D<InTyA>* a, Vector3D<InTyB>* b, unsigned N) {
   double vector_time = vector_timer.end();
 
   Timer scalar_timer;
-  Vector3D<AccTy> scalar_res;
-  #pragma clang loop vectorize(disable)
-  for (unsigned i = 0; i < N; ++i) {
-    scalar_res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
-    scalar_res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
-    scalar_res.z += static_cast<AccTy>(a[i].z) * static_cast<AccTy>(b[i].z);
-  }
+  Vector3D<AccTy> scalar_res = scalar_mac_3d<AccTy>(a, b, N);
   double scalar_time = scalar_timer.end();
 
   return Result{vector_time, scalar_time,
-                (mac_field_equal(vec_res.x, scalar_res.x, a, b, N,
-                                 &Vector3D<InTyA>::x, &Vector3D<InTyB>::x) &&
-                 mac_field_equal(vec_res.y, scalar_res.y, a, b, N,
-                                 &Vector3D<InTyA>::y, &Vector3D<InTyB>::y) &&
-                 mac_field_equal(vec_res.z, scalar_res.z, a, b, N,
-                                 &Vector3D<InTyA>::z, &Vector3D<InTyB>::z))};
+                (mac_equal(vec_res.x, scalar_res.x) &&
+                 mac_equal(vec_res.y, scalar_res.y) &&
+                 mac_equal(vec_res.z, scalar_res.z))};
 }
 
 template <typename AccTy, typename InTyA, typename InTyB>
@@ -260,6 +228,21 @@ struct Vector4D {
 };
 
 template <typename AccTy, typename InTyA, typename InTyB>
+SCALAR_REF_ATTR Vector4D<AccTy> scalar_mac_4d(const Vector4D<InTyA>* a,
+                                              const Vector4D<InTyB>* b,
+                                              unsigned N) {
+  Vector4D<AccTy> res;
+  #pragma clang loop vectorize(disable)
+  for (unsigned i = 0; i < N; ++i) {
+    res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
+    res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
+    res.z += static_cast<AccTy>(a[i].z) * static_cast<AccTy>(b[i].z);
+    res.w += static_cast<AccTy>(a[i].w) * static_cast<AccTy>(b[i].w);
+  }
+  return res;
+}
+
+template <typename AccTy, typename InTyA, typename InTyB>
 Result mac_4d(Vector4D<InTyA>* a, Vector4D<InTyB>* b, unsigned N) {
 
   Timer vector_timer;
@@ -273,25 +256,14 @@ Result mac_4d(Vector4D<InTyA>* a, Vector4D<InTyB>* b, unsigned N) {
   double vector_time = vector_timer.end();
 
   Timer scalar_timer;
-  Vector4D<AccTy> scalar_res;
-  #pragma clang loop vectorize(disable)
-  for (unsigned i = 0; i < N; ++i) {
-    scalar_res.x += static_cast<AccTy>(a[i].x) * static_cast<AccTy>(b[i].x);
-    scalar_res.y += static_cast<AccTy>(a[i].y) * static_cast<AccTy>(b[i].y);
-    scalar_res.z += static_cast<AccTy>(a[i].z) * static_cast<AccTy>(b[i].z);
-    scalar_res.w += static_cast<AccTy>(a[i].w) * static_cast<AccTy>(b[i].w);
-  }
+  Vector4D<AccTy> scalar_res = scalar_mac_4d<AccTy>(a, b, N);
   double scalar_time = scalar_timer.end();
 
   return Result{vector_time, scalar_time,
-                (mac_field_equal(vec_res.x, scalar_res.x, a, b, N,
-                                 &Vector4D<InTyA>::x, &Vector4D<InTyB>::x) &&
-                 mac_field_equal(vec_res.y, scalar_res.y, a, b, N,
-                                 &Vector4D<InTyA>::y, &Vector4D<InTyB>::y) &&
-                 mac_field_equal(vec_res.z, scalar_res.z, a, b, N,
-                                 &Vector4D<InTyA>::z, &Vector4D<InTyB>::z) &&
-                 mac_field_equal(vec_res.w, scalar_res.w, a, b, N,
-                                 &Vector4D<InTyA>::w, &Vector4D<InTyB>::w))};
+                (mac_equal(vec_res.x, scalar_res.x) &&
+                 mac_equal(vec_res.y, scalar_res.y) &&
+                 mac_equal(vec_res.z, scalar_res.z) &&
+                 mac_equal(vec_res.w, scalar_res.w))};
 }
 
 template <typename AccTy, typename InTyA, typename InTyB>

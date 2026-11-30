@@ -1,4 +1,10 @@
-// From wasm-perf/benchmarks/microkernels/src/util.h:
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// Adapted from wasm-perf/benchmarks/microkernels/src/util.h:
 // SPDX-FileCopyrightText: Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
@@ -35,9 +41,13 @@ inline void fast_srand(int seed) {
 }
 
 // Compute a pseudorandom integer.
+// The low bits of a power-of-two-modulus LCG have short periods (bit k repeats
+// every 2^(k+1) steps), so narrow integer casts of the raw state (e.g. int8_t)
+// would repeat every 256 elements. Fold the higher-quality upper bits into the
+// low bits so narrow inputs do not form short periodic patterns.
 inline int fast_rand(void) {
-  g_seed = (214013*g_seed+2531011);
-  return g_seed;
+  g_seed = 214013u * g_seed + 2531011u;
+  return static_cast<int>(g_seed ^ (g_seed >> 16));
 }
 
 #endif // _UTIL_H_

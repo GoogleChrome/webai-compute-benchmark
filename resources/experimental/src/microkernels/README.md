@@ -21,7 +21,7 @@ While hand-tuned inference engines (`ggml`, `ncnn`) use explicit SIMD intrinsics
    Each sub-benchmark instantiates a fresh `microkernels.wasm` and for every kernel variant, the harness allocates input buffers of `N` elements on the heap and populates them with pseudo-random values (`fast_rand()`) outside the timed region.
 
 2. **Internal Vector Timing & Scalar Validation:**
-   For each type combination, the C++ harness runs and times the **auto-vectorized loop** then runs an unvectorized **scalar reference loop** (`#pragma clang loop vectorize(disable)`) to verify correctness (using exact equality for integers and relative tolerance for reassociated `-ffast-math` floating-point reductions). If any kernel fails validation, the benchmark throws an error.
+   For each type combination, the C++ harness runs and times the **auto-vectorized loop** then runs an unvectorized **scalar reference loop** (a non-inlined helper with `#pragma clang loop vectorize(disable)`, compiled without `simd128`/`relaxed-simd` so the SLP vectorizer cannot emit SIMD either) to verify correctness (using exact equality for integers and a 1% relative tolerance for reassociated `-ffast-math` floating-point reductions). Inputs come from a fixed seed (`fast_srand(1)`), so every run sees identical data. If any kernel fails validation, the benchmark throws an error.
 
 3. **Output & Aggregation (`ms`):**
    Although the binary executes both vectorized and scalar loops for validation, the benchmark parses **only the cumulative vectorized kernel time** (`total mac vector run time` or `total convert vector run time`, in **milliseconds, `ms`**), excluding buffer allocation, random initialization, and scalar reference execution:

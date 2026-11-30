@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <string>
 
 #include "convert.h"
 #include "mac.h"
@@ -200,7 +201,9 @@ int main(int argc, char** argv) {
     std::cout << "supply value for loop count N and sub-benchmark name." << std::endl;
     return 0;
   }
-  fast_srand(std::time(nullptr));
+  // Use a fixed seed so every (freshly instantiated) run sees identical input
+  // data and validation does not depend on the wall-clock time.
+  fast_srand(1);
   unsigned N = std::stoi(argv[1]);
 
   std::string benchmark = argv[2];

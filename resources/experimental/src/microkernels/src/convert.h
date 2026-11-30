@@ -11,6 +11,7 @@
 #ifndef _CONVERSIONS_H_
 #define _CONVERSIONS_H_
 
+#include <cstdint>
 #include <type_traits>
 
 #include "util.h"
