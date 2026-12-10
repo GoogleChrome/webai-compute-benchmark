@@ -6,22 +6,15 @@
 
 // WebKit's NetworkResourceLoader caps deferred buffers while waiting for
 // ContinueDidReceiveResponse at 100 MB (and 1,024 deferred messages). Reading
-// a large Blob in a single arrayBuffer() call (such as Gemma 3's ~170 MiB
-// token_embd.weight tensor in wllama's JSPI fs.read_req handler) or streaming
-// the full ~290 MiB model via Blob.stream() (in wllama's non-JSPI fileWrite
-// fallback) aborts the internal blob: load with NotReadableError. Reading in
-// chunks well below both limits avoids tripping the safeguard.
+// a large Blob in a single arrayBuffer() call or streaming the full model via
+// Blob.stream() aborts the internal blob: load with NotReadableError. Reading
+// in chunks well below both limits avoids tripping the safeguard.
 export const MAX_BLOB_READ_BYTES = 8 * 1024 * 1024;
 
 /**
  * Blob wrapper that splits large `arrayBuffer()`, `bytes()`, `text()`, and
  * `stream()` reads into sequential `Blob.slice()` reads of at most `chunkSize`
  * bytes.
- *
- * `@wllama/wllama` keeps the input blob on the main thread and only accesses
- * `.size`, `.slice()`, `.arrayBuffer()` (JSPI async-read path), and `.stream()`
- * (non-JSPI fallback path), so this wrapper is a drop-in replacement for a raw
- * `Blob` in `wllama.loadModel([blob])`.
  *
  * Known differences from a native `Blob`:
  * - Not `instanceof Blob`, not structured-cloneable via `postMessage()`, and
