@@ -22,6 +22,7 @@ import { fetchModelWithProgress } from "speedometer-utils/download-utils.mjs";
 import { createLlmSubIteratedSuite } from "speedometer-utils/llm-metrics.mjs";
 import { params } from "speedometer-utils/params.mjs";
 import { LLM_BENCHMARK_PROMPT, LLM_MAX_OUTPUT_TOKENS, LLM_SEED, LLM_TEMPERATURE, LLM_TOP_K } from "../llm-benchmark-config.mjs";
+import { ChunkedReadBlob } from "./chunked-read-blob.mjs";
 
 const weightsPath = "../models/llama-cpp/gemma-3-270m-it-Q8_0.gguf";
 const wasmPath = "resources/wasm/wllama.wasm";
@@ -119,7 +120,14 @@ class LlamaCppBenchmark {
         const maxThreads = Math.min(navigator.hardwareConcurrency || 4, 16);
         console.log("Downloading model and initializing llama.cpp context...");
         const modelStream = await fetchModelWithProgress(weightsPath);
-        const modelBlob = await new Response(modelStream).blob();
+        /*
+         * `@wllama/wllama` keeps the input blob on the main thread and only accesses
+         * `.size`, `.slice()`, `.arrayBuffer()` (JSPI async-read path), and `.stream()`
+         * (non-JSPI fallback path). ChunkedReadBlob implements all of these in a
+         * WebKit-safe way, so it is a drop-in replacement for a raw `Blob` in
+         * `this.wllama.loadModel([blob])`.
+         */
+        const modelBlob = new ChunkedReadBlob(await new Response(modelStream).blob());
         await this.wllama.loadModel([modelBlob], {
             n_cache_reuse: 0,
             n_threads: maxThreads,
