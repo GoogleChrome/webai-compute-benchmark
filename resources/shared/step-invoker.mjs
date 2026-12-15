@@ -35,7 +35,15 @@ class RAFStepInvoker extends BaseRAFStepInvoker {
 }
 
 class AsyncRAFStepInvoker extends BaseRAFStepInvoker {
-    static mc = new MessageChannel();
+    static _mc = null;
+
+    static get mc() {
+        if (!this._mc) {
+            this._mc = new MessageChannel();
+        }
+        return this._mc;
+    }
+
     _scheduleCallbacks(resolve) {
         let gotTimer = false;
         let gotMessage = false;
@@ -81,8 +89,20 @@ class AsyncRAFStepInvoker extends BaseRAFStepInvoker {
     }
 }
 
+class DirectStepInvoker extends StepInvoker {
+    async start() {
+        if (this._params.waitBeforeSync) {
+            await new Promise((resolve) => setTimeout(resolve, this._params.waitBeforeSync));
+        }
+        await this._syncCallback();
+        this._asyncCallback();
+        return await this._reportCallback();
+    }
+}
+
 export const STEP_INVOKER_LOOKUP = Object.freeze({
     __proto__: null,
     raf: RAFStepInvoker,
     async: AsyncRAFStepInvoker,
+    direct: DirectStepInvoker,
 });

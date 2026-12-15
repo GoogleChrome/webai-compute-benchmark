@@ -16,6 +16,7 @@
     "license": "SEE LICENSE IN LICENSE",
     "scripts": {
         "build": "node script/build.mjs",
+        "build:d8": "npm --prefix resources/experimental run build:d8",
         "build:wasm-workloads": "bash resources/experimental/build-wasm-workloads.sh",
         "dev": "node tests/server.mjs",
         "lint:check": "eslint \"**/*.{js,mjs,jsx,ts,tsx}\"",
@@ -23,7 +24,7 @@
         "pretty:check": "prettier --check ./",
         "pretty:fix": "prettier --write ./",
         "fix": "npm run lint:fix && npm run pretty:fix",
-        "test:node": "mocha tests/unittests/bump-version.mjs",
+        "test:node": "mocha tests/unittests/bump-version.mjs tests/unittests/d8-runner.mjs",
         "test:chrome": "node tests/run-unittests.mjs --browser chrome",
         "test:firefox": "node tests/run-unittests.mjs --browser firefox",
         "test:safari": "node tests/run-unittests.mjs --browser safari",
