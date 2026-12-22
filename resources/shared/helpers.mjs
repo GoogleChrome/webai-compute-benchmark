@@ -1,4 +1,7 @@
 export function forceLayout(body) {
+    if (typeof document === "undefined") {
+        return null;
+    }
     body ??= document.body;
     const rect = body.getBoundingClientRect();
     return document.elementFromPoint((rect.width / 2) | 0, (rect.height / 2) | 0);
@@ -48,6 +51,9 @@ export function instantiatePrecompiled(wasmModule, onError) {
 }
 
 export async function getVisualOutputCanvas(width, height) {
+    if (typeof document === "undefined") {
+        return { ctx: null, canvas: null };
+    }
     const output = document.getElementById("output");
     output.classList.add("visual-output");
     let finalCanvas = output.querySelector("canvas");

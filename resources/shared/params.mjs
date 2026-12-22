@@ -57,7 +57,7 @@ export class Params {
         this.developerMode = this._parseBooleanParam(searchParams, "developerMode", "dev");
         this.waitBeforeSync = this._parseIntParam(searchParams, "waitBeforeSync", 0);
         this.warmupBeforeSync = this._parseIntParam(searchParams, "warmupBeforeSync", 0);
-        this.measurementMethod = this._parseEnumParam(searchParams, "measurementMethod", ["raf"]);
+        this.measurementMethod = this._parseEnumParam(searchParams, "measurementMethod", ["raf", "direct"]);
         this.shuffleSeed = this._parseShuffleSeed(searchParams);
         this.measurePrepare = this._parseBooleanParam(searchParams, "measurePrepare");
         this.config = this._parseConfig(searchParams);
@@ -224,17 +224,31 @@ export function isValidUrl(url) {
     if (typeof url !== "string" || url.length === 0) {
         return false;
     }
-    const protocol = URL.parse(url, "http://www.example.com")?.protocol;
+    let protocol;
+    if (typeof URL?.parse === "function") {
+        protocol = URL.parse(url, "http://www.example.com")?.protocol;
+    } else {
+        try {
+            protocol = new URL(url, "http://www.example.com").protocol;
+        } catch {
+            return false;
+        }
+    }
     return protocol === "http:" || protocol === "https:";
 }
 
 export const defaultParams = new Params();
 
 let maybeCustomParams = defaultParams;
+let rawSearchParams = null;
 if (globalThis?.location?.search) {
-    const searchParams = new URLSearchParams(globalThis.location.search);
+    rawSearchParams = new URLSearchParams(globalThis.location.search);
+} else if (globalThis?.__benchmarkParams) {
+    rawSearchParams = new Map(Object.entries(globalThis.__benchmarkParams));
+}
+if (rawSearchParams) {
     try {
-        maybeCustomParams = new Params(searchParams);
+        maybeCustomParams = new Params(rawSearchParams);
     } catch (e) {
         console.error("Invalid URL Param", e, "\nUsing defaults as fallback:", maybeCustomParams);
     }

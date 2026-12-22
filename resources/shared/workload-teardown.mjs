@@ -165,4 +165,7 @@ if (typeof window !== "undefined") {
     trackAtomicsWaitAsync();
     trackWebGpuDevices();
     listenForTeardownRequests();
+} else {
+    trackAtomicsWaitAsync();
+    globalThis.__benchmarkTeardown = teardownWorkload;
 }

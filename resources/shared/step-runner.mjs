@@ -1,5 +1,21 @@
 import { STEP_INVOKER_LOOKUP } from "./step-invoker.mjs";
 
+function markTime(label) {
+    if (typeof performance.mark === "function") {
+        const mark = performance.mark(label);
+        if (mark && typeof mark.startTime === "number") {
+            return mark.startTime;
+        }
+    }
+    return performance.now();
+}
+
+function measureRange(name, startLabel, endLabel) {
+    if (typeof performance.measure === "function") {
+        performance.measure(name, startLabel, endLabel);
+    }
+}
+
 export class StepRunner {
     #page;
     #params;
@@ -43,15 +59,15 @@ export class StepRunner {
 
         const runSync = async () => {
             if (this.#params.warmupBeforeSync) {
-                performance.mark("warmup-start");
+                markTime("warmup-start");
                 const startTime = performance.now();
                 // Infinite loop for the specified ms.
                 while (performance.now() - startTime < this.#params.warmupBeforeSync) {
                     continue;
                 }
-                performance.mark("warmup-end");
+                markTime("warmup-end");
             }
-            performance.mark(syncStartLabel);
+            markTime(syncStartLabel);
             const syncStartTime = performance.now();
 
             if (this.#type === "async") {
@@ -60,8 +76,7 @@ export class StepRunner {
                 this._runSyncStep(this.step, this.page);
             }
 
-            const mark = performance.mark(syncEndLabel);
-            const syncEndTime = mark.startTime;
+            const syncEndTime = markTime(syncEndLabel);
 
             syncTime = syncEndTime - syncStartTime;
             asyncStartTime = syncEndTime;
@@ -74,15 +89,15 @@ export class StepRunner {
             this.page?.layout();
 
             const asyncEndTime = performance.now();
-            performance.mark(asyncEndLabel);
+            markTime(asyncEndLabel);
 
             asyncTime = asyncEndTime - asyncStartTime;
 
             if (this.#params.warmupBeforeSync) {
-                performance.measure("warmup", "warmup-start", "warmup-end");
+                measureRange("warmup", "warmup-start", "warmup-end");
             }
-            performance.measure(`${suiteName}.${stepName}-sync`, syncStartLabel, syncEndLabel);
-            performance.measure(`${suiteName}.${stepName}-async`, syncEndLabel, asyncEndLabel);
+            measureRange(`${suiteName}.${stepName}-sync`, syncStartLabel, syncEndLabel);
+            measureRange(`${suiteName}.${stepName}-async`, syncEndLabel, asyncEndLabel);
         };
 
         const report = () => this.#callback(this.#step, syncTime, asyncTime);
@@ -94,6 +109,9 @@ export class StepRunner {
     }
 
     get invokerType() {
+        if (this.#params.measurementMethod === "direct" || typeof window === "undefined") {
+            return "direct";
+        }
         if (this.#suite.type === "async") {
             return "async";
         }

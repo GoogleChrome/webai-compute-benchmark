@@ -1,5 +1,6 @@
 **/node_modules
 **/dist
+**/dist-d8
 **/models
 **/package-lock.json
 **/.angular

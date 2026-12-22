@@ -9,6 +9,22 @@ npm install
 npm run build
 ```
 
+## Running Wasm kernel benchmarks in `d8`
+
+Single-file ES module bundles for V8's `d8` shell can be built into `dist-d8/`:
+
+```bash
+npm run build:d8
+```
+
+Then run any individual experimental Wasm kernel benchmark directly with `d8` (passing any V8 flags before `script/d8-runner.mjs`):
+
+```bash
+d8 --perf-prof --perf-prof-annotate-wasm ../../script/d8-runner.mjs -- ncnn-resnet50-int8 --iterations=3 --sub-iterations=5
+```
+
+Pass `--list` to see all available `d8` benchmark names, or `--json` for machine-readable output.
+
 ## Requirements
 
 Node, NPM, and Git LFS are required to install dependencies, download models, and run scripts to serve a local server.
