@@ -5,10 +5,12 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 // WebKit's NetworkResourceLoader caps deferred buffers while waiting for
-// ContinueDidReceiveResponse at 100 MB (and 1,024 deferred messages). Reading
-// a large Blob in a single arrayBuffer() call or streaming the full model via
-// Blob.stream() aborts the internal blob: load with NotReadableError. Reading
-// in chunks well below both limits avoids tripping the safeguard.
+// ContinueDidReceiveResponse at 100 MB (and 1,024 deferred messages); see
+// https://bugs.webkit.org/show_bug.cgi?id=320913 and
+// https://github.com/WebKit/WebKit/blob/cc7a6821b7cceb7cb9e2836a9dfc11a42691683a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp#L125-L126
+// Reading a large Blob in a single arrayBuffer() call or streaming the full
+// model via Blob.stream() aborts the internal blob: load with NotReadableError.
+// Reading in chunks well below both limits avoids tripping the safeguard.
 export const MAX_BLOB_READ_BYTES = 8 * 1024 * 1024;
 
 /**

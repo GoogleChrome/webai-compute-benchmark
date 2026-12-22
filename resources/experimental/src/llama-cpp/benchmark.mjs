@@ -18,11 +18,11 @@
 import { registerTeardown } from "speedometer-utils/workload-teardown.mjs";
 import { Wllama } from "@wllama/wllama/esm/index.js";
 import { BenchmarkConnector } from "speedometer-utils/benchmark.mjs";
+import { ChunkedReadBlob } from "speedometer-utils/chunked-read-blob.mjs";
 import { fetchModelWithProgress } from "speedometer-utils/download-utils.mjs";
 import { createLlmSubIteratedSuite } from "speedometer-utils/llm-metrics.mjs";
 import { params } from "speedometer-utils/params.mjs";
 import { LLM_BENCHMARK_PROMPT, LLM_MAX_OUTPUT_TOKENS, LLM_SEED, LLM_TEMPERATURE, LLM_TOP_K } from "../llm-benchmark-config.mjs";
-import { ChunkedReadBlob } from "./chunked-read-blob.mjs";
 
 const weightsPath = "../models/llama-cpp/gemma-3-270m-it-Q8_0.gguf";
 const wasmPath = "resources/wasm/wllama.wasm";
