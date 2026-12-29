@@ -11,6 +11,7 @@
         "dev": "http-server ./dist -p 7005 -c-1 --cors -o",
         "build:wasm-workloads": "bash build-wasm-workloads.sh",
         "build": "webpack --config webpack.prod.js",
+        "build:d8": "webpack --config webpack.d8.js",
         "serve": "http-server ./dist -p 7006 -c-1 --cors -o"
     },
     "keywords": [],

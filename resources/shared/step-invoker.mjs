@@ -35,7 +35,15 @@ class RAFStepInvoker extends BaseRAFStepInvoker {
 }
 
 class AsyncRAFStepInvoker extends BaseRAFStepInvoker {
-    static mc = new MessageChannel();
+    static _mc = null;
+
+    static get mc() {
+        if (!this._mc) {
+            this._mc = new MessageChannel();
+        }
+        return this._mc;
+    }
+
     _scheduleCallbacks(resolve) {
         let gotTimer = false;
         let gotMessage = false;
@@ -81,8 +89,43 @@ class AsyncRAFStepInvoker extends BaseRAFStepInvoker {
     }
 }
 
+let syncSleepBuffer = null;
+
+function sleepSync(delayMs) {
+    if (typeof SharedArrayBuffer === "function" && typeof Atomics?.wait === "function") {
+        try {
+            syncSleepBuffer ??= new Int32Array(new SharedArrayBuffer(4));
+            Atomics.wait(syncSleepBuffer, 0, 0, delayMs);
+            return;
+        } catch {
+            // Fall through if blocking on this thread is disallowed (e.g. --no-can-block).
+        }
+    }
+    const startTime = performance.now();
+    while (performance.now() - startTime < delayMs) {
+        continue;
+    }
+}
+
+class DirectStepInvoker extends StepInvoker {
+    async start() {
+        if (this._params.waitBeforeSync) {
+            // Plain d8 (without --experimental-mock-dom) ignores the delay argument to setTimeout().
+            if (typeof setTimeout === "function" && !(typeof globalThis.d8 !== "undefined" && typeof window === "undefined")) {
+                await new Promise((resolve) => setTimeout(resolve, this._params.waitBeforeSync));
+            } else {
+                sleepSync(this._params.waitBeforeSync);
+            }
+        }
+        await this._syncCallback();
+        this._asyncCallback();
+        return await this._reportCallback();
+    }
+}
+
 export const STEP_INVOKER_LOOKUP = Object.freeze({
     __proto__: null,
     raf: RAFStepInvoker,
     async: AsyncRAFStepInvoker,
+    direct: DirectStepInvoker,
 });

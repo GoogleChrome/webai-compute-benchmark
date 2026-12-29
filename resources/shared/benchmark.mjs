@@ -1,6 +1,6 @@
 /* eslint-disable no-case-declarations */
 import { StepRunner, AsyncStepRunner } from "./step-runner.mjs";
-import { Params } from "./params.mjs";
+import { Params, params as moduleParams } from "./params.mjs";
 
 /**
  * BenchmarkStep
@@ -65,7 +65,9 @@ export class BenchmarkSuite {
         const suiteStartLabel = `suite-${this.name}-start`;
         const suiteEndLabel = `suite-${this.name}-end`;
 
-        performance.mark(suiteStartLabel);
+        if (typeof performance.mark === "function") {
+            performance.mark(suiteStartLabel);
+        }
 
         for (const step of this.steps) {
             const response = await step.runAndRecord(params, this, this.record);
@@ -74,8 +76,12 @@ export class BenchmarkSuite {
             measuredValues.total += result.total;
         }
 
-        performance.mark(suiteEndLabel);
-        performance.measure(`suite-${this.name}`, suiteStartLabel, suiteEndLabel);
+        if (typeof performance.mark === "function") {
+            performance.mark(suiteEndLabel);
+        }
+        if (typeof performance.measure === "function") {
+            performance.measure(`suite-${this.name}`, suiteStartLabel, suiteEndLabel);
+        }
 
         return {
             type: "suite-steps-complete",
@@ -143,6 +149,13 @@ export class BenchmarkConnector {
     }
 
     connect() {
+        if (typeof window === "undefined") {
+            if (typeof globalThis.__benchmarkHost?.onConnect === "function") {
+                return globalThis.__benchmarkHost.onConnect(this, moduleParams);
+            }
+            return this._runHeadless();
+        }
+
         window.addEventListener("message", this.onMessage);
         this.sendMessage({ type: "app-ready", status: "success", appId: this.appId });
 
@@ -165,6 +178,21 @@ export class BenchmarkConnector {
                 "*"
             );
         }
+        return undefined;
+    }
+
+    async _runHeadless(suiteName = "default") {
+        const suite = this.suites[suiteName];
+        if (!suite) {
+            throw new Error(`Suite with the name of "${suiteName}" not found!`);
+        }
+        const results = [];
+        for (let i = 0; i < moduleParams.iterationCount; i++) {
+            const { result } = await suite.runAndRecord(moduleParams);
+            results.push(result);
+        }
+        console.log(JSON.stringify({ appId: this.appId, name: this.name, version: this.version, iterations: results }, null, 2));
+        return results;
     }
 
     disconnect() {

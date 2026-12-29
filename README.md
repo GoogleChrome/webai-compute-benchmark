@@ -22,6 +22,18 @@ See the Speedometer repo for a more detailed explanation, e.g., in which phases 
 - `npm run dev` in the root directory to start the server.
 - Navigate to `http://localhost:8080/resources/<workload-group>/dist/<workload>.html` (e.g. `http://localhost:8080/resources/transformers-js/dist/feature-extraction-cpu.html`, `http://localhost:8080/resources/experimental/dist/litert-lm.html`, or `http://localhost:8080/resources/experimental/dist/llama-cpp-wasm.html`) to run the workload automatically.
 
+### Running Experimental Wasm Kernels in `d8`
+
+The experimental Wasm compute kernel workloads (`eigen`, `ggml`, `meshoptimizer`, `microkernels`, `ncnn`, `tract`) can also be run individually in V8's `d8` shell:
+
+- Build the single-file `d8` bundles: `npm run build:d8`
+- List available benchmarks: `d8 script/d8-runner.mjs -- --list`
+- Run an individual benchmark (any V8 flags go before `script/d8-runner.mjs`):
+    ```bash
+    d8 script/d8-runner.mjs -- eigen-eig33 --iterations=3 --sub-iterations=5
+    ```
+- Pass `--json` for machine-readable output or `--help` for all runner options.
+
 ## Developer Mode and Custom Parameters
 
 The runner supports a number of options to control how the benchmarks are run.
