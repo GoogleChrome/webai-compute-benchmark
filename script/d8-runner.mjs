@@ -55,9 +55,16 @@ Available benchmarks (build first with 'npm run build:d8'):
 ${names}`);
 }
 
-function parsePositiveInt(flagName, rawValue, minValue = 1) {
-    const parsed = Number(rawValue);
-    if (!Number.isInteger(parsed) || parsed < minValue) {
+function parseIntArg(flagName, rawValue, minValue = 1) {
+    if (rawValue === undefined) {
+        throw new Error(`Missing value for ${flagName} (expected integer >= ${minValue}).`);
+    }
+    const trimmed = typeof rawValue === "string" ? rawValue.trim() : "";
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+        throw new Error(`Invalid value for ${flagName}: '${rawValue}' (expected integer >= ${minValue}).`);
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < minValue) {
         throw new Error(`Invalid value for ${flagName}: '${rawValue}' (expected integer >= ${minValue}).`);
     }
     return parsed;
@@ -87,21 +94,21 @@ export function parseCliArgs(argv) {
         } else if (arg === "--json") {
             options.json = true;
         } else if (arg === "-i" || arg === "--iterations") {
-            options.iterations = parsePositiveInt(arg, argv[++i], 1);
+            options.iterations = parseIntArg(arg, argv[++i], 1);
         } else if (arg.startsWith("--iterations=")) {
-            options.iterations = parsePositiveInt("--iterations", arg.slice("--iterations=".length), 1);
+            options.iterations = parseIntArg("--iterations", arg.slice("--iterations=".length), 1);
         } else if (arg === "-s" || arg === "--sub-iterations") {
-            options.subIterations = parsePositiveInt(arg, argv[++i], 1);
+            options.subIterations = parseIntArg(arg, argv[++i], 1);
         } else if (arg.startsWith("--sub-iterations=")) {
-            options.subIterations = parsePositiveInt("--sub-iterations", arg.slice("--sub-iterations=".length), 1);
+            options.subIterations = parseIntArg("--sub-iterations", arg.slice("--sub-iterations=".length), 1);
         } else if (arg === "--warmup-before-sync") {
-            options.warmupBeforeSync = parsePositiveInt(arg, argv[++i], 0);
+            options.warmupBeforeSync = parseIntArg(arg, argv[++i], 0);
         } else if (arg.startsWith("--warmup-before-sync=")) {
-            options.warmupBeforeSync = parsePositiveInt("--warmup-before-sync", arg.slice("--warmup-before-sync=".length), 0);
+            options.warmupBeforeSync = parseIntArg("--warmup-before-sync", arg.slice("--warmup-before-sync=".length), 0);
         } else if (arg === "--wait-before-sync") {
-            options.waitBeforeSync = parsePositiveInt(arg, argv[++i], 0);
+            options.waitBeforeSync = parseIntArg(arg, argv[++i], 0);
         } else if (arg.startsWith("--wait-before-sync=")) {
-            options.waitBeforeSync = parsePositiveInt("--wait-before-sync", arg.slice("--wait-before-sync=".length), 0);
+            options.waitBeforeSync = parseIntArg("--wait-before-sync", arg.slice("--wait-before-sync=".length), 0);
         } else if (arg.startsWith("-")) {
             throw new Error(`Unknown option: ${arg}`);
         } else if (!options.target) {
@@ -240,18 +247,28 @@ function formatSummaryText(report) {
     return lines.join("\n");
 }
 
-function fail(message) {
-    console.error(message);
-    if (typeof globalThis.quit === "function") {
-        globalThis.quit(1);
-    } else if (typeof process !== "undefined") {
-        process.exit(1);
+export function fail(message, host = globalThis) {
+    (host.console ?? console).error(message);
+    if (typeof host.quit === "function") {
+        host.quit(1);
+        return;
     }
+    if (typeof host.process?.exit === "function") {
+        host.process.exit(1);
+        return;
+    }
+    throw new Error(message);
 }
 
 async function main() {
     const argv = Array.isArray(globalThis.arguments) ? globalThis.arguments : [];
-    const options = parseCliArgs(argv);
+    let options;
+    try {
+        options = parseCliArgs(argv);
+    } catch (error) {
+        fail(`Error: ${error.message}`);
+        return;
+    }
 
     if (options.help) {
         printUsage();
@@ -342,13 +359,25 @@ async function main() {
         entryUrl: bundlePath,
     });
 
+    let failureMessage = null;
     try {
+        let loadedAsModule = false;
         if (bundlePath.endsWith(".mjs")) {
+            loadedAsModule = true;
             await import(bundlePath);
         } else if (typeof globalThis.d8?.file?.execute === "function") {
             globalThis.d8.file.execute(bundlePath);
         } else {
+            loadedAsModule = true;
             await import(bundlePath);
+        }
+
+        if (loadedAsModule && !isConnected) {
+            // Allow already-queued microtasks to settle before failing instead of hanging silently at exit 0.
+            await Promise.resolve();
+            if (!isConnected) {
+                rejectConnected(new Error(`Bundle "${bundlePath}" loaded without calling BenchmarkConnector.connect().`));
+            }
         }
 
         const { connector, params } = await connectedPromise;
@@ -395,10 +424,14 @@ async function main() {
         }
     } catch (error) {
         const message = error?.stack ?? error?.message ?? String(error);
-        fail(`Benchmark failed: ${message}`);
+        failureMessage = `Benchmark failed: ${message}`;
     } finally {
         globalThis.onerror = previousOnError;
         restoreConsole();
+    }
+
+    if (failureMessage !== null) {
+        fail(failureMessage);
     }
 }
 

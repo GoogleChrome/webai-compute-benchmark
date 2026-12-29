@@ -225,14 +225,16 @@ export function isValidUrl(url) {
         return false;
     }
     let protocol;
-    if (typeof URL?.parse === "function") {
-        protocol = URL.parse(url, "http://www.example.com")?.protocol;
-    } else {
+    if (typeof globalThis.URL?.parse === "function") {
+        protocol = globalThis.URL.parse(url, "http://www.example.com")?.protocol;
+    } else if (typeof globalThis.URL === "function") {
         try {
-            protocol = new URL(url, "http://www.example.com").protocol;
+            protocol = new globalThis.URL(url, "http://www.example.com").protocol;
         } catch {
             return false;
         }
+    } else {
+        return false;
     }
     return protocol === "http:" || protocol === "https:";
 }

@@ -6,10 +6,11 @@
 
 import expect from "expect.js";
 import { D8Response, D8TextDecoder, D8TextEncoder, D8URL, D8URLSearchParams, installD8Shim, normalizePath, resolveFilePath, toFileUrl } from "../../script/d8-shim.mjs";
-import { configureConsoleSuppression, D8_BENCHMARKS, parseCliArgs, resolveBundlePath } from "../../script/d8-runner.mjs";
+import { configureConsoleSuppression, D8_BENCHMARKS, fail, parseCliArgs, resolveBundlePath } from "../../script/d8-runner.mjs";
 import { BenchmarkConnector } from "../../resources/shared/benchmark.mjs";
 import { createSubIteratedSuite, forceLayout, getVisualOutputCanvas } from "../../resources/shared/helpers.mjs";
 import { isValidUrl, Params } from "../../resources/shared/params.mjs";
+import { STEP_INVOKER_LOOKUP } from "../../resources/shared/step-invoker.mjs";
 
 describe("d8-shim", () => {
     describe("normalizePath & resolveFilePath", () => {
@@ -265,8 +266,145 @@ describe("d8-runner & headless shared harness", () => {
             json: true,
         });
         expect(Object.keys(D8_BENCHMARKS).length).to.equal(12);
+        expect(parseCliArgs(["ggml", "--warmup-before-sync=0", "--wait-before-sync=0"])).to.eql({
+            target: "ggml",
+            list: false,
+            help: false,
+            iterations: 3,
+            subIterations: 5,
+            warmupBeforeSync: 0,
+            waitBeforeSync: 0,
+            quiet: false,
+            json: false,
+        });
         expect(() => parseCliArgs(["ggml", "--iterations=0"])).to.throwError(/Invalid value/);
+        expect(() => parseCliArgs(["ggml", "--iterations=1.5"])).to.throwError(/Invalid value/);
+        expect(() => parseCliArgs(["ggml", "--iterations=1e2"])).to.throwError(/Invalid value/);
+        expect(() => parseCliArgs(["ggml", "--warmup-before-sync="])).to.throwError(/Invalid value/);
+        expect(() => parseCliArgs(["ggml", "--wait-before-sync", "   "])).to.throwError(/Invalid value/);
+        expect(() => parseCliArgs(["ggml", "-i"])).to.throwError(/Missing value/);
         expect(() => parseCliArgs(["ggml", "--unknown"])).to.throwError(/Unknown option/);
+    });
+
+    it("should fail via quit, process.exit, or throwing when neither exists", () => {
+        const errors = [];
+        const fakeConsole = { error: (msg) => errors.push(msg) };
+
+        let quitCode = null;
+        fail("quit-err", {
+            console: fakeConsole,
+            quit: (code) => {
+                quitCode = code;
+            },
+        });
+        expect(quitCode).to.equal(1);
+
+        let exitCode = null;
+        fail("exit-err", {
+            console: fakeConsole,
+            process: {
+                exit: (code) => {
+                    exitCode = code;
+                },
+            },
+        });
+        expect(exitCode).to.equal(1);
+
+        expect(() => fail("throw-err", { console: fakeConsole })).to.throwError(/throw-err/);
+        expect(errors).to.eql(["quit-err", "exit-err", "throw-err"]);
+    });
+
+    it("should handle missing URL and missing URL.parse safely in isValidUrl", () => {
+        const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "URL");
+        const PrevURL = globalThis.URL;
+        try {
+            delete globalThis.URL;
+            expect(isValidUrl("https://example.com/config.json")).to.be(false);
+
+            globalThis.URL = class URLWithoutParse {
+                constructor(input, base) {
+                    return new PrevURL(input, base);
+                }
+            };
+            expect(isValidUrl("https://example.com/config.json")).to.be(true);
+            expect(isValidUrl("javascript:alert(1)")).to.be(false);
+        } finally {
+            if (prevDescriptor) {
+                Object.defineProperty(globalThis, "URL", prevDescriptor);
+            } else {
+                globalThis.URL = PrevURL;
+            }
+        }
+    });
+
+    it("should honor waitBeforeSync in plain d8 even when setTimeout ignores delays", async () => {
+        const prevD8 = globalThis.d8;
+        const prevSetTimeout = globalThis.setTimeout;
+        let setTimeoutCalled = false;
+        try {
+            globalThis.d8 = {};
+            globalThis.setTimeout = (fn) => {
+                setTimeoutCalled = true;
+                fn();
+                return 1;
+            };
+            const DirectStepInvoker = STEP_INVOKER_LOOKUP.direct;
+            const start = performance.now();
+            const invoker = new DirectStepInvoker(
+                () => {},
+                () => {},
+                () => "ok",
+                { waitBeforeSync: 25 }
+            );
+            const result = await invoker.start();
+            const elapsed = performance.now() - start;
+            expect(result).to.equal("ok");
+            expect(setTimeoutCalled).to.be(false);
+            expect(elapsed).to.be.greaterThan(15);
+        } finally {
+            globalThis.d8 = prevD8;
+            globalThis.setTimeout = prevSetTimeout;
+        }
+    });
+
+    it("should not prematurely time out async teardown disposers in plain d8", async () => {
+        const prevD8 = globalThis.d8;
+        const prevSetTimeout = globalThis.setTimeout;
+        const prevClearTimeout = globalThis.clearTimeout;
+        const prevWaitAsync = globalThis.Atomics?.waitAsync;
+        const prevTeardown = globalThis.__benchmarkTeardown;
+        const realSetTimeout = prevSetTimeout;
+        const warnings = [];
+        const prevWarn = console.warn;
+        try {
+            globalThis.d8 = {};
+            // Simulate plain d8: setTimeout fires immediately on next tick and clearTimeout may be absent.
+            globalThis.setTimeout = (fn) => {
+                realSetTimeout(fn, 0);
+                return 1;
+            };
+            globalThis.clearTimeout = undefined;
+            console.warn = (...args) => warnings.push(args.join(" "));
+
+            const teardownMod = await import(`../../resources/shared/workload-teardown.mjs?test=${Date.now()}`);
+            let disposed = false;
+            teardownMod.registerTeardown(async () => {
+                await new Promise((resolve) => realSetTimeout(resolve, 15));
+                disposed = true;
+            });
+            await teardownMod.teardownWorkload();
+            expect(disposed).to.be(true);
+            expect(warnings).to.eql([]);
+        } finally {
+            console.warn = prevWarn;
+            globalThis.d8 = prevD8;
+            globalThis.setTimeout = prevSetTimeout;
+            globalThis.clearTimeout = prevClearTimeout;
+            if (prevWaitAsync !== undefined) {
+                globalThis.Atomics.waitAsync = prevWaitAsync;
+            }
+            globalThis.__benchmarkTeardown = prevTeardown;
+        }
     });
 
     it("should resolve bundle paths to absolute paths and reject ambiguous CWD-relative paths without cwd", () => {

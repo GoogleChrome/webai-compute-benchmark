@@ -90,11 +90,21 @@ async function runTeardown() {
 }
 
 function withTimeout(promise, timeoutMs) {
+    // Plain d8 (without --experimental-mock-dom) ignores the delay argument to
+    // setTimeout() and fires on the next task, which would immediately time out
+    // async disposers; older d8 builds also omit clearTimeout().
+    if (typeof setTimeout !== "function" || (typeof globalThis.d8 !== "undefined" && typeof window === "undefined")) {
+        return promise;
+    }
     let timeoutId;
     const timeout = new Promise((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs);
     });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
+    return Promise.race([promise, timeout]).finally(() => {
+        if (typeof clearTimeout === "function") {
+            clearTimeout(timeoutId);
+        }
+    });
 }
 
 function trackAtomicsWaitAsync() {
