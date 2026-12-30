@@ -22,6 +22,9 @@ module.exports = {
         "tract-onnx-mobilenet-v2": "./src/tract/onnx-mobilenet-v2.mjs",
         "tract-pytorch-resnet": "./src/tract/pytorch-resnet.mjs",
         "tract-tflite-mobilenet-v3": "./src/tract/tflite-mobilenet-v3.mjs",
+        "xnnpack-gemm": "./src/xnnpack/gemm.mjs",
+        "xnnpack-transformer": "./src/xnnpack/transformer.mjs",
+        "xnnpack-mobilenet": "./src/xnnpack/mobilenet.mjs",
         "llama-cpp-wasm": "./src/llama-cpp/wasm.mjs",
         "llama-cpp-webgpu": "./src/llama-cpp/webgpu.mjs",
     },
@@ -121,6 +124,24 @@ module.exports = {
             template: path.resolve(__dirname, "src", "console-runner.html"),
             filename: "eigen-geometry.html",
             chunks: ["eigen-geometry"],
+        }),
+        new HtmlWebpackPlugin({
+            title: "Experimental XNNPACK GEMM Runner",
+            template: path.resolve(__dirname, "src", "console-runner.html"),
+            filename: "xnnpack-gemm.html",
+            chunks: ["xnnpack-gemm"],
+        }),
+        new HtmlWebpackPlugin({
+            title: "Experimental XNNPACK Transformer Runner",
+            template: path.resolve(__dirname, "src", "console-runner.html"),
+            filename: "xnnpack-transformer.html",
+            chunks: ["xnnpack-transformer"],
+        }),
+        new HtmlWebpackPlugin({
+            title: "Experimental XNNPACK MobileNet Runner",
+            template: path.resolve(__dirname, "src", "console-runner.html"),
+            filename: "xnnpack-mobilenet.html",
+            chunks: ["xnnpack-mobilenet"],
         }),
         {
             apply(compiler) {

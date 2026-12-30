@@ -252,6 +252,24 @@ export const defaultSuites = [
         type: "remote",
     },
     {
+        name: "Experimental-XNNPACK-GEMM-wasm",
+        url: "resources/experimental/dist/xnnpack-gemm.html",
+        tags: ["experimental", "xnnpack", "wasm", "wasm-compute-kernels"],
+        type: "remote",
+    },
+    {
+        name: "Experimental-XNNPACK-Transformer-wasm",
+        url: "resources/experimental/dist/xnnpack-transformer.html",
+        tags: ["experimental", "xnnpack", "wasm", "wasm-compute-kernels"],
+        type: "remote",
+    },
+    {
+        name: "Experimental-XNNPACK-MobileNet-wasm",
+        url: "resources/experimental/dist/xnnpack-mobilenet.html",
+        tags: ["experimental", "xnnpack", "wasm", "wasm-compute-kernels"],
+        type: "remote",
+    },
+    {
         name: "Experimental-Llama-CPP-wasm",
         url: "resources/experimental/dist/llama-cpp-wasm.html",
         tags: ["experimental", "gemma", "llama-cpp", "wasm"],

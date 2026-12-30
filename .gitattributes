@@ -6,3 +6,4 @@ resources/experimental/src/tract/build/*.wasm filter=lfs diff=lfs merge=lfs -tex
 resources/experimental/src/tract/build/data/*.onnx filter=lfs diff=lfs merge=lfs -text
 resources/experimental/src/tract/build/data/*.tflite filter=lfs diff=lfs merge=lfs -text
 resources/experimental/src/ncnn/build/*.wasm filter=lfs diff=lfs merge=lfs -text
+resources/experimental/src/xnnpack/build/*.wasm filter=lfs diff=lfs merge=lfs -text

@@ -27,6 +27,7 @@ DEFAULT_WORKLOADS=(
   microkernels
   ncnn
   tract
+  xnnpack
 )
 
 WORKLOADS=("${@:-${DEFAULT_WORKLOADS[@]}}")
