@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -24,6 +26,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "bench/subgraph/models.h"
@@ -199,8 +202,48 @@ struct ExternalBuffer {
   uint32_t flags = 0;
   xnn_datatype type = xnn_datatype_invalid;
   size_t size_bytes = 0;
-  void* data = nullptr;
+  std::unique_ptr<void, decltype(&std::free)> data{nullptr, std::free};
 };
+
+struct XnnInitGuard {
+  ~XnnInitGuard() { xnn_deinitialize(); }
+};
+
+bool HasPrefix(std::string_view s, std::string_view prefix) {
+  return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+}
+
+bool ParseIntValue(std::string_view raw, int min_value, int* out) {
+  if (raw.empty() || std::isspace(static_cast<unsigned char>(raw.front()))) {
+    return false;
+  }
+  const std::string str(raw);
+  errno = 0;
+  char* end = nullptr;
+  const long parsed = std::strtol(str.c_str(), &end, 10);
+  if (errno == ERANGE || end == str.c_str() || *end != '\0' ||
+      parsed < min_value || parsed > std::numeric_limits<int>::max()) {
+    return false;
+  }
+  *out = static_cast<int>(parsed);
+  return true;
+}
+
+bool ParseDoubleValue(std::string_view raw, double min_value, double* out) {
+  if (raw.empty() || std::isspace(static_cast<unsigned char>(raw.front()))) {
+    return false;
+  }
+  const std::string str(raw);
+  errno = 0;
+  char* end = nullptr;
+  const double parsed = std::strtod(str.c_str(), &end);
+  if (errno == ERANGE || end == str.c_str() || *end != '\0' ||
+      !std::isfinite(parsed) || parsed < min_value) {
+    return false;
+  }
+  *out = parsed;
+  return true;
+}
 
 struct BenchConfig {
   int min_warmup_iters = 2;
@@ -240,6 +283,7 @@ int RunSubgraphBenchmark(const std::string& name,
     std::cerr << "Failed to initialize XNNPACK\n";
     return 1;
   }
+  const XnnInitGuard xnn_guard;
 
   PrintHardwareInfo();
 
@@ -292,42 +336,40 @@ int RunSubgraphBenchmark(const std::string& name,
     for (size_t d = 0; d < num_dims; ++d) {
       size *= dims[d];
     }
-    void* data = std::malloc(size + XNN_EXTRA_BYTES);
+    if (size == 0) {
+      std::cerr << "Invalid external buffer size 0 for value " << i << "\n";
+      return 1;
+    }
+    // Zero-initialize the entire allocation including XNN_EXTRA_BYTES padding
+    // that XNNPACK SIMD microkernels may legally over-read.
+    std::unique_ptr<void, decltype(&std::free)> data(
+        std::calloc(1, size + XNN_EXTRA_BYTES), std::free);
     if (!data) {
       std::cerr << "Failed to allocate " << size << " bytes\n";
       return 1;
     }
     if (flags & XNN_VALUE_FLAG_EXTERNAL_INPUT) {
       if (type == xnn_datatype_fp32) {
-        auto* f = static_cast<float*>(data);
+        auto* f = static_cast<float*>(data.get());
         const size_t count = size / sizeof(float);
         for (size_t j = 0; j < count; ++j) {
           f[j] = rng.NextFloat() * 2.0f - 1.0f;
         }
       } else {
-        auto* u8 = static_cast<uint8_t*>(data);
+        auto* u8 = static_cast<uint8_t*>(data.get());
         for (size_t j = 0; j < size; ++j) {
           u8[j] = static_cast<uint8_t>(rng.NextUInt32() & 0xFFu);
         }
       }
-    } else {
-      std::memset(data, 0, size);
     }
-    buffers.push_back(ExternalBuffer{i, flags, type, size, data});
-    external_values.push_back(xnn_external_value{i, data});
+    void* raw_data = data.get();
+    buffers.push_back(ExternalBuffer{i, flags, type, size, std::move(data)});
+    external_values.push_back(xnn_external_value{i, raw_data});
   }
-
-  auto cleanup_buffers = [&]() {
-    for (ExternalBuffer& buf : buffers) {
-      std::free(buf.data);
-      buf.data = nullptr;
-    }
-  };
 
   if (xnn_setup_runtime_v2(runtime.get(), external_values.size(),
                            external_values.data()) != xnn_status_success) {
     std::cerr << "Failed to setup runtime for " << name << "\n";
-    cleanup_buffers();
     return 1;
   }
 
@@ -339,7 +381,6 @@ int RunSubgraphBenchmark(const std::string& name,
                  .count() < config.min_warmup_ms) {
     if (xnn_invoke_runtime(runtime.get()) != xnn_status_success) {
       std::cerr << "Failed during warm-up invocation of " << name << "\n";
-      cleanup_buffers();
       return 1;
     }
     ++warmup_iters;
@@ -352,7 +393,6 @@ int RunSubgraphBenchmark(const std::string& name,
   do {
     if (xnn_invoke_runtime(runtime.get()) != xnn_status_success) {
       std::cerr << "Failed during timed invocation of " << name << "\n";
-      cleanup_buffers();
       return 1;
     }
     ++iters;
@@ -370,25 +410,22 @@ int RunSubgraphBenchmark(const std::string& name,
       continue;
     }
     if (config.require_finite_outputs && buf.type == xnn_datatype_fp32) {
-      const auto* f = static_cast<const float*>(buf.data);
+      const auto* f = static_cast<const float*>(buf.data.get());
       const size_t count = buf.size_bytes / sizeof(float);
       for (size_t j = 0; j < count; ++j) {
         if (!std::isfinite(f[j])) {
           std::cerr << "Non-finite output detected in " << name << " at index "
                     << j << "\n";
-          cleanup_buffers();
           return 1;
         }
       }
     }
-    const auto* bytes = static_cast<const uint8_t*>(buf.data);
+    const auto* bytes = static_cast<const uint8_t*>(buf.data.get());
     for (size_t j = 0; j < buf.size_bytes; ++j) {
       checksum ^= bytes[j];
       checksum *= 1099511628211ULL;
     }
   }
-
-  cleanup_buffers();
 
   const double avg_ms = total_ms / static_cast<double>(iters);
   std::printf(
@@ -431,16 +468,39 @@ int main(int argc, char** argv) {
 
   const std::string bench_name = argv[1];
   BenchConfig config;
+  constexpr std::string_view kMinWarmupIters = "--min-warmup-iters=";
+  constexpr std::string_view kMinWarmupMs = "--min-warmup-ms=";
+  constexpr std::string_view kMinIters = "--min-iters=";
+  constexpr std::string_view kMinTimeMs = "--min-time-ms=";
   for (int i = 2; i < argc; ++i) {
-    const std::string arg = argv[i];
-    if (arg.rfind("--min-warmup-iters=", 0) == 0) {
-      config.min_warmup_iters = std::atoi(arg.c_str() + 19);
-    } else if (arg.rfind("--min-warmup-ms=", 0) == 0) {
-      config.min_warmup_ms = std::atof(arg.c_str() + 16);
-    } else if (arg.rfind("--min-iters=", 0) == 0) {
-      config.min_iters = std::atoi(arg.c_str() + 12);
-    } else if (arg.rfind("--min-time-ms=", 0) == 0) {
-      config.min_time_ms = std::atof(arg.c_str() + 14);
+    const std::string_view arg(argv[i]);
+    if (HasPrefix(arg, kMinWarmupIters)) {
+      if (!ParseIntValue(arg.substr(kMinWarmupIters.size()), 0,
+                         &config.min_warmup_iters)) {
+        std::cerr << "Invalid value for " << arg << "\n";
+        PrintUsage(argv[0]);
+        return 1;
+      }
+    } else if (HasPrefix(arg, kMinWarmupMs)) {
+      if (!ParseDoubleValue(arg.substr(kMinWarmupMs.size()), 0.0,
+                            &config.min_warmup_ms)) {
+        std::cerr << "Invalid value for " << arg << "\n";
+        PrintUsage(argv[0]);
+        return 1;
+      }
+    } else if (HasPrefix(arg, kMinIters)) {
+      if (!ParseIntValue(arg.substr(kMinIters.size()), 1, &config.min_iters)) {
+        std::cerr << "Invalid value for " << arg << "\n";
+        PrintUsage(argv[0]);
+        return 1;
+      }
+    } else if (HasPrefix(arg, kMinTimeMs)) {
+      if (!ParseDoubleValue(arg.substr(kMinTimeMs.size()), 0.0,
+                            &config.min_time_ms)) {
+        std::cerr << "Invalid value for " << arg << "\n";
+        PrintUsage(argv[0]);
+        return 1;
+      }
     } else {
       std::cerr << "Unknown option: " << arg << "\n";
       PrintUsage(argv[0]);

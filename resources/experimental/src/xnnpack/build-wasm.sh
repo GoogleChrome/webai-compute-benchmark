@@ -77,6 +77,8 @@ EM_LDFLAGS=(
   -sENVIRONMENT=web
   -sMODULARIZE=1
   -sEXPORT_ES6=1
+  -sFILESYSTEM=0
+  -sEXIT_RUNTIME=1
   -sALLOW_MEMORY_GROWTH=1
   -sINITIAL_MEMORY=32MB
   -sMAXIMUM_MEMORY=2GB
@@ -84,11 +86,23 @@ EM_LDFLAGS=(
 
 COMPILE_FLAGS="${CFLAGS_ARR[*]} ${PREFIX_MAP_FLAGS[*]}"
 
+CPUINFO_SRC="$BUILD_DIR/cpuinfo-source"
+FXDIV_SRC="$BUILD_DIR/FXdiv-source"
+PTHREADPOOL_SRC="$BUILD_DIR/pthreadpool-source"
 CMAKE_EXTRA_ARGS=()
 if [[ -n "${XNNPACK_DEPS_DIR:-}" ]]; then
-  [[ -d "$XNNPACK_DEPS_DIR/cpuinfo-source" ]] && CMAKE_EXTRA_ARGS+=(-DCPUINFO_SOURCE_DIR="$XNNPACK_DEPS_DIR/cpuinfo-source")
-  [[ -d "$XNNPACK_DEPS_DIR/FXdiv-source" ]] && CMAKE_EXTRA_ARGS+=(-DFXDIV_SOURCE_DIR="$XNNPACK_DEPS_DIR/FXdiv-source")
-  [[ -d "$XNNPACK_DEPS_DIR/pthreadpool-source" ]] && CMAKE_EXTRA_ARGS+=(-DPTHREADPOOL_SOURCE_DIR="$XNNPACK_DEPS_DIR/pthreadpool-source")
+  if [[ -d "$XNNPACK_DEPS_DIR/cpuinfo-source" ]]; then
+    CPUINFO_SRC="$XNNPACK_DEPS_DIR/cpuinfo-source"
+    CMAKE_EXTRA_ARGS+=(-DCPUINFO_SOURCE_DIR="$CPUINFO_SRC")
+  fi
+  if [[ -d "$XNNPACK_DEPS_DIR/FXdiv-source" ]]; then
+    FXDIV_SRC="$XNNPACK_DEPS_DIR/FXdiv-source"
+    CMAKE_EXTRA_ARGS+=(-DFXDIV_SOURCE_DIR="$FXDIV_SRC")
+  fi
+  if [[ -d "$XNNPACK_DEPS_DIR/pthreadpool-source" ]]; then
+    PTHREADPOOL_SRC="$XNNPACK_DEPS_DIR/pthreadpool-source"
+    CMAKE_EXTRA_ARGS+=(-DPTHREADPOOL_SOURCE_DIR="$PTHREADPOOL_SRC")
+  fi
 fi
 if command -v ninja >/dev/null 2>&1; then
   CMAKE_EXTRA_ARGS+=(-G Ninja)
@@ -128,10 +142,7 @@ MODEL_SRCS=(
   "$XNNPACK_SRC/bench/subgraph/qd8-transformer.cc"
 )
 
-PTHREADPOOL_INC="$BUILD_DIR/pthreadpool-source/include"
-if [[ -n "${XNNPACK_DEPS_DIR:-}" && -d "$XNNPACK_DEPS_DIR/pthreadpool-source/include" ]]; then
-  PTHREADPOOL_INC="$XNNPACK_DEPS_DIR/pthreadpool-source/include"
-fi
+PTHREADPOOL_INC="$PTHREADPOOL_SRC/include"
 
 mkdir -p "$STAGE_DIR"
 
@@ -149,7 +160,24 @@ echo "[xnnpack] Compiling and linking xnnpack-bench.mjs + xnnpack-bench.wasm..."
   "$BUILD_DIR/cpuinfo/libcpuinfo.a" \
   -o "$STAGE_DIR/xnnpack-bench.mjs"
 
-cp "$XNNPACK_SRC/LICENSE" "$STAGE_DIR/LICENSE"
+{
+  cat "$XNNPACK_SRC/LICENSE"
+  for dep_entry in \
+    "pthreadpool:$PTHREADPOOL_SRC/LICENSE" \
+    "cpuinfo:$CPUINFO_SRC/LICENSE" \
+    "FXdiv:$FXDIV_SRC/LICENSE"; do
+    dep_name="${dep_entry%%:*}"
+    dep_license="${dep_entry#*:}"
+    if [[ ! -f "$dep_license" ]]; then
+      echo "Error: Expected license file for $dep_name not found at $dep_license" >&2
+      exit 1
+    fi
+    printf '\n================================================================================\n'
+    printf 'Statically linked dependency: %s\n' "$dep_name"
+    printf '================================================================================\n\n'
+    cat "$dep_license"
+  done
+} > "$STAGE_DIR/LICENSE"
 
 cat > "$STAGE_DIR/README.md" <<EOF
 # XNNPACK Subgraph & Kernel Benchmark (Wasm)

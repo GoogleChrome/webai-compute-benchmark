@@ -15,4 +15,4 @@ resources/experimental/build-wasm-workloads.sh xnnpack
 - CMake: `cmake version 4.3.4`
 - XNNPACK flags: `WASMSIMD=ON`, `WASMRELAXEDSIMD=ON`, `WASM_REVECTORIZE=ON`, `WASMRELAXEDSIMDFP16=OFF`
 - CFLAGS: `-O3 -fno-exceptions -mbulk-memory -mextended-const -mmultivalue -mmutable-globals -mnontrapping-fptoint -mrelaxed-simd -msign-ext -msimd128`
-- LDFLAGS: `-sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=32MB -sMAXIMUM_MEMORY=2GB`
+- LDFLAGS: `-sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_ES6=1 -sFILESYSTEM=0 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=32MB -sMAXIMUM_MEMORY=2GB`

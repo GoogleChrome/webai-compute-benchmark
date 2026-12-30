@@ -5,7 +5,7 @@
 - [wasm-perf microkernels](https://gitlab.arm.com/runtimes/wasm-perf/-/tree/main/benchmarks/microkernels): licensed under the BSD 3-Clause License. The full text is available in [LICENSE.wasm-perf](LICENSE.wasm-perf).
 - [ncnn](https://github.com/Tencent/ncnn): licensed under the BSD 3-Clause License, except for bundled third-party components. The full text is available in [LICENSE.ncnn](LICENSE.ncnn).
 - [tract](https://github.com/sonos/tract): licensed under the Apache License, Version 2.0. The full text is available in [LICENSE.apache2](LICENSE.apache2).
-- [XNNPACK](https://github.com/google/XNNPACK): licensed under the BSD 3-Clause License. The full text is available in [LICENSE.xnnpack](LICENSE.xnnpack).
+- [XNNPACK](https://github.com/google/XNNPACK): licensed under the BSD 3-Clause License; the prebuilt Wasm binary also statically links [pthreadpool](https://github.com/google/pthreadpool) (BSD 2-Clause), [cpuinfo](https://github.com/pytorch/cpuinfo) (BSD 2-Clause), and [FXdiv](https://github.com/Maratyszcza/FXdiv) (MIT). Full license texts are available in [LICENSE.xnnpack](LICENSE.xnnpack).
 - [wllama](https://github.com/ngxson/wllama) / [llama.cpp](https://github.com/ggml-org/llama.cpp): licensed under the MIT License. The full text is available in [LICENSE.mit](LICENSE.mit).
 - Models:
     - [litert-community/Gemma3-270M-IT](https://huggingface.co/litert-community/Gemma3-270M-IT) (`gemma3-270m-it-q4_0-web.litertlm`): Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms. The full text is available in [LICENSE.gemma](LICENSE.gemma).

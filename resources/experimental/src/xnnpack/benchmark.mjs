@@ -16,7 +16,7 @@ import { params } from "speedometer-utils/params.mjs";
 
 const xnnpackWasmUrl = new URL("./build/xnnpack-bench.wasm", import.meta.url);
 
-const RESULT_REGEX = /^RESULT\s+(\S+)\s+avg_ms=([0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s+iters=(\d+)\s+warmup=(\d+)\s+total_ms=([0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s+checksum=([0-9a-fA-F]+)/m;
+const RESULT_REGEX = /^RESULT\s+(\S+)\s+avg_ms=([0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s+iters=(\d+)\s+warmup=(\d+)\s+total_ms=([0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)\s+checksum=([0-9a-fA-F]+)\s*$/m;
 
 /**
  * Three complementary top-level XNNPACK suites covering the core operations
@@ -78,8 +78,9 @@ export function parseXnnpackOutput(expectedName, stdout, stderr = "") {
         throw new Error(`Failed to parse XNNPACK "${expectedName}" output:\nstdout:\n${stdout}\nstderr:\n${stderr}`);
     }
     const avgMs = Number(match[2]);
-    if (!Number.isFinite(avgMs) || avgMs <= 0) {
-        throw new Error(`Invalid XNNPACK "${expectedName}" timing value: ${avgMs}\nstdout:\n${stdout}`);
+    const iters = Number(match[3]);
+    if (!Number.isFinite(avgMs) || avgMs <= 0 || !Number.isInteger(iters) || iters <= 0) {
+        throw new Error(`Invalid XNNPACK "${expectedName}" timing value: avg_ms=${match[2]}, iters=${match[3]}\nstdout:\n${stdout}`);
     }
     return avgMs;
 }
@@ -105,6 +106,7 @@ class XnnpackBenchmark {
         console.log(`Running XNNPACK (${this.suiteName}) ${name}...`);
         let stdout = "";
         let stderr = "";
+        let exitCode = null;
         await new Promise((resolve, reject) => {
             XnnpackBenchModule({
                 arguments: [...args],
@@ -116,9 +118,15 @@ class XnnpackBenchmark {
                     console.error(`  [${this.suiteName}:${name}] ${line}`);
                     stderr += `${line}\n`;
                 },
+                onExit: (code) => {
+                    exitCode = code;
+                },
                 instantiateWasm: instantiatePrecompiled(this.wasmModule, reject),
             }).then(resolve, reject);
         });
+        if (exitCode !== null && exitCode !== 0) {
+            throw new Error(`XNNPACK "${name}" exited with code ${exitCode}:\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+        }
         return parseXnnpackOutput(name, stdout, stderr);
     }
 
@@ -143,6 +151,7 @@ function createXnnpackSuite(benchmark, subBenchmarks, subIterationCount) {
         const step = new AsyncBenchmarkStep(
             `sub-iter-${i + 1}`,
             async () => {
+                parsedResult = null;
                 forceLayout();
                 parsedResult = await benchmark.runAllAndSummarize();
                 forceLayout();
@@ -153,6 +162,9 @@ function createXnnpackSuite(benchmark, subBenchmarks, subIterationCount) {
             name: step.name,
             async runAndRecord(stepParams, suite, recordCallback) {
                 await step.runAndRecord(stepParams, suite, recordCallback);
+                if (!parsedResult) {
+                    throw new Error(`XNNPACK step "${step.name}" produced no result.`);
+                }
                 return parsedResult;
             },
         };
